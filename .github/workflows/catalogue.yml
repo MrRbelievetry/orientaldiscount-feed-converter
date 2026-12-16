@@ -1,0 +1,63 @@
+name: Update OpenAI catalogue
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 */6 * * *'
+  push:
+    branches: [main]
+    paths:
+      - convert.py
+      - brand_overrides.json
+      - .github/workflows/catalogue.yml
+permissions:
+  contents: write
+concurrency:
+  group: orientaldiscount-catalogue
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run conversion tests
+        run: python3 -m unittest -v
+      - name: Convert and validate source
+        env:
+          SOURCE_FEED_URL: ${{ secrets.SOURCE_FEED_URL }}
+        run: python3 convert.py
+      - name: Publish only a changed valid snapshot
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p previous
+          if gh release download --pattern catalogue.jsonl.gz --dir previous 2>/dev/null; then
+            if cmp -s previous/catalogue.jsonl.gz dist/catalogue.jsonl.gz; then
+              echo 'Catalogue unchanged; keeping latest download.'
+              exit 0
+            fi
+          fi
+          tag="catalogue-$(date -u +%Y%m%d-%H%M%S)-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          gh release create "$tag" dist/catalogue.jsonl.gz dist/summary.json \
+            --target "$GITHUB_SHA" --latest --title "Oriental Discount - Catalogue $(date -u +%Y-%m-%d)" \
+            --notes "Validated product feed snapshot. The latest download URL remains stable."
+      - name: Conversion report
+        if: always()
+        run: |
+          if [ -f dist/summary.json ]; then
+            echo '### Catalogue conversion report' >> "$GITHUB_STEP_SUMMARY"
+            echo '~~~~json' >> "$GITHUB_STEP_SUMMARY"
+            cat dist/summary.json >> "$GITHUB_STEP_SUMMARY"
+            echo '~~~~' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Review excluded items (repository workflow artifact)
+        if: always() && hashFiles('dist/review.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: catalogue-review
+          path: dist/review.json
+          retention-days: 7
