@@ -2,7 +2,8 @@ name: Update OpenAI catalogue
 on:
   workflow_dispatch:
   schedule:
-    - cron: '17 */6 * * *'
+    - cron: '0 6 * * *'
+      timezone: 'Europe/Paris'
   push:
     branches: [main]
     paths:
